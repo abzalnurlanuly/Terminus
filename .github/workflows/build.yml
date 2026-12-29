@@ -4,22 +4,51 @@ on:
   push:
     branches:
       - main
+  workflow_dispatch:
 
 permissions:
   contents: write
 
 concurrency:
-  group: build-ipas-main
+  group: build-ipas-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   build:
-    if: github.repository == 'Revealer-team/Terminus' && github.ref == 'refs/heads/main'
-    runs-on: [self-hosted, terminus-ios]
-    timeout-minutes: 20
+    runs-on: macos-26-intel
+    timeout-minutes: 30
 
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@v6
+
+      # Terminus + Demo set IPHONEOS_DEPLOYMENT_TARGET=27.0 in the Xcode projects.
+      # Pin Xcode 27.2 so the active iPhoneOS SDK is 27.x (not 26.x on the default toolchain).
+      - name: Select Xcode 27.2 (iPhoneOS 27 SDK)
+        run: |
+          set -euo pipefail
+          XCODE_APP="/Applications/Xcode_27.2.app"
+          if [ ! -d "$XCODE_APP" ]; then
+            echo "::error::${XCODE_APP} is not installed on this runner."
+            echo "Terminus requires iPhoneOS 27.x for IPHONEOS_DEPLOYMENT_TARGET=27.0."
+            ls -d /Applications/Xcode*.app 2>/dev/null || true
+            exit 1
+          fi
+          sudo xcode-select -s "$XCODE_APP/Contents/Developer"
+          xcodebuild -version
+          SDK_VER="$(xcrun --sdk iphoneos --show-sdk-version)"
+          echo "SDK_VER=$SDK_VER" >> "$GITHUB_ENV"
+          case "$SDK_VER" in
+            27.*) ;;
+            *)
+              echo "::error::Expected iPhoneOS 27.x SDK; got ${SDK_VER}"
+              exit 1
+              ;;
+          esac
+
+      - name: Static audit
+        run: |
+          python3 tests/audit_static.py
+          python3 demo/tests/audit_static.py
 
       - name: Build Terminus
         run: >-
@@ -63,14 +92,14 @@ jobs:
             "$RUNNER_TEMP/DemoIPA/Payload" artifacts/Demo.ipa
 
       - name: Upload Terminus IPA
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        uses: actions/upload-artifact@v4
         with:
           name: Terminus-unsigned
           path: artifacts/Terminus.ipa
           if-no-files-found: error
 
       - name: Upload Demo IPA
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        uses: actions/upload-artifact@v4
         with:
           name: Demo-unsigned
           path: artifacts/Demo.ipa
@@ -83,7 +112,7 @@ jobs:
           set -euo pipefail
           release_tag=main-latest
           release_title="Latest main build"
-          release_notes="Unsigned IPAs built from main commit [$GITHUB_SHA]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA)."
+          release_notes="Unsigned IPAs (Xcode 27.2 / iPhoneOS ${SDK_VER}) from [$GITHUB_SHA]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA)."
 
           if gh release view "$release_tag" >/dev/null 2>&1; then
             gh api --method PATCH \
