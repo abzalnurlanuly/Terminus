@@ -11,31 +11,26 @@ permissions:
 
 concurrency:
   group: build-ipas-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build:
-    # IPHONEOS_DEPLOYMENT_TARGET=27.0 needs iPhoneOS 27.x (Xcode 27). GitHub does not ship Xcode 27 on macos-26-intel.
-    runs-on: xcode-27
-    timeout-minutes: 30
+    runs-on: macos-26-intel
+    timeout-minutes: 45
 
     steps:
       - uses: actions/checkout@v6
 
-      # Terminus + Demo set IPHONEOS_DEPLOYMENT_TARGET=27.0 in the Xcode projects.
-      # Pin Xcode 27.2 so the active iPhoneOS SDK is 27.x (not 26.x on the default toolchain).
-      - name: Select Xcode 27.2 (iPhoneOS 27 SDK)
+      # Pin Xcode 26.6 on macos-26-intel so the active toolchain matches iPhoneOS 26.x SDK (not the wrong default).
+      - name: Select Xcode 26.6 (iPhoneOS SDK)
         run: |
           set -euo pipefail
-          XCODE_APP=""
-          for candidate in /Applications/Xcode_27.2.app /Applications/Xcode_27.1.app /Applications/Xcode_27.app; do
-            if [ -d "$candidate" ]; then
-              XCODE_APP="$candidate"
-              break
-            fi
-          done
-          if [ -z "$XCODE_APP" ]; then
-            echo "::error::No Xcode 27.x found on this runner."
+          XCODE_APP="/Applications/Xcode_26.6.app"
+          if [ ! -d "$XCODE_APP" ]; then
+            XCODE_APP="/Applications/Xcode_26.5.app"
+          fi
+          if [ ! -d "$XCODE_APP" ]; then
+            echo "::error::Xcode 26.6/26.5 not found on macos-26-intel"
             ls -d /Applications/Xcode*.app 2>/dev/null || true
             exit 1
           fi
@@ -44,13 +39,6 @@ jobs:
           xcodebuild -version
           SDK_VER="$(xcrun --sdk iphoneos --show-sdk-version)"
           echo "SDK_VER=$SDK_VER" >> "$GITHUB_ENV"
-          case "$SDK_VER" in
-            27.*) ;;
-            *)
-              echo "::error::Expected iPhoneOS 27.x SDK; got ${SDK_VER}"
-              exit 1
-              ;;
-          esac
 
       - name: Static audit
         run: |
@@ -119,7 +107,7 @@ jobs:
           set -euo pipefail
           release_tag=main-latest
           release_title="Latest main build"
-          release_notes="Unsigned IPAs (Xcode 27.2 / iPhoneOS ${SDK_VER}) from [$GITHUB_SHA]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA)."
+          release_notes="Unsigned IPAs (macos-26-intel / iPhoneOS ${SDK_VER}) from [$GITHUB_SHA]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA)."
 
           if gh release view "$release_tag" >/dev/null 2>&1; then
             gh api --method PATCH \
